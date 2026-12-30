@@ -295,6 +295,46 @@ describe('ExecutionManager', () => {
     tzSpy.mockRestore();
   });
 
+  test('executeExit CLOSES an expiry-day leg whose LTP is at/above the worthless gate (>= 3)', async () => {
+    const mockNow = dayjs.tz('2026-07-15 15:20:00', 'Asia/Kolkata');
+    const tzSpy = jest.spyOn(dayjs.prototype, 'tz').mockReturnValue(mockNow as any);
+
+    (flagWatcher.isPaperMode as jest.Mock).mockReturnValue(false);
+
+    const openPosition = {
+      week: '2026-W27',
+      status: 'open' as const,
+      marginUtilized: 120000,
+      orders: [
+        {
+          symboltoken: 'VALUABLE_PE',
+          tradingsymbol: 'NIFTY15JUL26P19100',
+          transactiontype: 'SELL' as const,
+          quantity: 50,
+          exchange: 'NFO',
+          orderid: 'O1',
+          status: 'COMPLETE',
+          price: 20,
+        },
+      ],
+      realizedPnl: 0,
+      skippedThisWeek: false,
+    };
+    (positionsStore.readPosition as jest.Mock).mockReturnValue(openPosition);
+    (brokerClient.getLtp as jest.Mock).mockResolvedValue(3.5);
+    (instrumentManager.getExpiryByToken as jest.Mock).mockReturnValue('15JUL2026');
+    (brokerClient.placeOrder as jest.Mock).mockResolvedValue('ORD-EXIT-1');
+    (brokerClient.getOrderBook as jest.Mock).mockResolvedValue([
+      { orderid: 'ORD-EXIT-1', status: 'COMPLETE', averageprice: 3.5, price: 3.5 },
+    ]);
+
+    const success = await executionManager.executeExit('NIFTY', '2026-W27', false);
+    expect(success).toBe(true);
+    expect(brokerClient.placeOrder).toHaveBeenCalled();
+
+    tzSpy.mockRestore();
+  });
+
   test('monitorPnl handles kill switch and non-open positions', async () => {
     (flagWatcher.isKillSwitched as jest.Mock).mockReturnValue(true);
     await executionManager.monitorPnl('NIFTY', '2026-W27', true);
