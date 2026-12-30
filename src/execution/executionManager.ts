@@ -18,6 +18,12 @@ dayjs.extend(timezone);
 
 const OPTION_TICK_SIZE = 0.05;
 
+// Expiry-day "let it rot" gate: a leg that expires TODAY is left to expire worthless (no exit
+// order, no brokerage/STT) when its LTP is below this threshold. If its LTP is at or above the
+// threshold it still carries value and is closed normally. Matches the manual rule: e.g. a
+// 25000 PE on expiry day at LTP 0.90 is left alone; once it crosses 3.00 it gets squared off.
+const WORTHLESS_EXPIRY_DAY_LTP = 3;
+
 export interface IExecutionManager {
   executeEntry(underlying: string, basket: StrategyLeg[]): Promise<boolean>;
   executeExit(
@@ -516,17 +522,18 @@ export class ExecutionManager implements IExecutionManager {
       entryOrder.symboltoken,
     );
 
-    // Skip exit if it's expiry day, exit time (>= 3:15 PM IST), and the option is worthless (LTP <= 0.10)
+    // Skip exit if it's expiry day, exit time (>= 3:15 PM IST), and the option is still worthless
+    // (LTP < WORTHLESS_EXPIRY_DAY_LTP) — let it rot and expire at zero.
     const now = dayjs().tz('Asia/Kolkata');
     const minutesSinceMidnight = now.hour() * 60 + now.minute();
     const expiryStr = instrumentManager.getExpiryByToken(entryOrder.symboltoken);
     const isExpiryDay = expiryStr ? dayjs(expiryStr, 'DDMMMYYYY').isSame(now, 'day') : false;
     const isExitTime = minutesSinceMidnight >= 915; // 3:15 PM IST
-    const isWorthless = ltp <= 0.1;
+    const isWorthless = ltp < WORTHLESS_EXPIRY_DAY_LTP;
 
     if (isExpiryDay && isExitTime && isWorthless) {
       logger.info(
-        `Skipping exit execution for worthless option ${entryOrder.tradingsymbol} on expiry day at exit time (LTP: ₹${ltp})`,
+        `Skipping exit execution for worthless option ${entryOrder.tradingsymbol} on expiry day at exit time (LTP: ₹${ltp} < ₹${WORTHLESS_EXPIRY_DAY_LTP}) — letting it expire`,
       );
       return {
         symboltoken: entryOrder.symboltoken,
